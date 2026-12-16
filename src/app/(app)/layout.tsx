@@ -27,6 +27,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             {gestor && <Link href="/financeiro">Financeiro</Link>}
             <Link href="/unidades">Unidades</Link>
             {gestor && <Link href="/simulador">Simulador</Link>}
+            {perfil.papel === "admin" && <Link href="/configuracoes">Configurações</Link>}
             {perfil.papel === "admin" && <Link href="/usuarios">Usuários</Link>}
             <Link href="/conta">Minha conta</Link>
           </div>

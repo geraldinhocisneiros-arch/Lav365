@@ -4,6 +4,7 @@ import { Aviso } from "@/components/Aviso";
 import { brl, dataBR, hojeISO } from "@/lib/format";
 import { ganhoLiquido, variacao } from "@/lib/campanhas";
 import { CalculadoraOferta } from "./CalculadoraOferta";
+import { carregarParametros } from "@/lib/parametros";
 import { atualizarCampanha, atualizarEstrategia, criarCampanha, excluirCampanha } from "./actions";
 
 const ROTULO_STATUS: Record<string, string> = { ideia: "ideia", testando: "testando", adotada: "adotada", descartada: "descartada" };
@@ -14,6 +15,7 @@ export default async function Fidelizacao({ searchParams }: { searchParams: Prom
   const { supabase, perfil } = await exigirPerfil(["admin", "socio"]);
   const admin = perfil.papel === "admin";
 
+  const parametros = await carregarParametros(supabase);
   const [{ data: estrategias }, { data: campanhas }, { data: unidades }, { count: contatos }] = await Promise.all([
     supabase.from("estrategias").select("*").order("prioridade").order("titulo"),
     supabase.from("campanhas").select("*, unidades(nome), estrategias(titulo)").order("inicio", { ascending: false }),
@@ -36,7 +38,7 @@ export default async function Fidelizacao({ searchParams }: { searchParams: Prom
         <div className="kpi"><div className="rotulo">Estratégias em teste</div><div className="valor">{(estrategias ?? []).filter((e) => e.status === "testando").length}</div></div>
       </div>
 
-      <CalculadoraOferta />
+      <CalculadoraOferta parametros={parametros} admin={admin} />
 
       <div className="card">
         <h2>Campanhas</h2>
