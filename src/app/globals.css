@@ -100,4 +100,5 @@ button:disabled { opacity: .6; cursor: not-allowed; }
 @media (max-width: 640px) {
   th, td { padding: .5rem .35rem; font-size: .85rem; }
   .usuario .nome { display: none; }
+  .usuario { gap: .5rem; }
 }

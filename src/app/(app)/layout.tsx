@@ -11,7 +11,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="topo-in">
           <span className="marca">LAV365<small>CONCEITO</small></span>
           <div className="usuario">
-            <span className="nome">{perfil.nome || perfil.email} · {perfil.papel}</span>
+            <Link href="/conta" className="nome" style={{ color: "#fff" }}>{perfil.nome || perfil.email} · {perfil.papel}</Link>
             <form action={sair}><button type="submit">Sair</button></form>
           </div>
         </div>
@@ -26,6 +26,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <Link href="/unidades">Unidades</Link>
             {gestor && <Link href="/simulador">Simulador</Link>}
             {perfil.papel === "admin" && <Link href="/usuarios">Usuários</Link>}
+            <Link href="/conta">Minha conta</Link>
           </div>
         </nav>
       </header>
