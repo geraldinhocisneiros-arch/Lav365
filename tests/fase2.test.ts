@@ -66,3 +66,19 @@ test("csv: escapa aspas e neutraliza fórmulas", () => {
   assert.equal(celulaCsv(null), '""');
   assert.equal(linhaCsv(["a", "b,c"]), '"a","b,c"');
 });
+
+test("oferta: desconto e brinde", async () => {
+  const { equilibrioDesconto, equilibrioBrinde } = await import("../src/lib/campanhas.ts");
+  // preço 20, custo 8 → margem 12 (60%); 10% de desconto → margem 10; precisa de +20% de volume
+  const e = equilibrioDesconto(20, 8, 10)!;
+  assert.equal(e.margem, 12);
+  assert.equal(Math.round(e.margemPct), 60);
+  assert.equal(e.margemComDesconto, 10);
+  assert.equal(Math.round(e.aumentoVolumePct! * 10) / 10, 20);
+  assert.equal(Math.round(equilibrioDesconto(20, 8, 20)!.aumentoVolumePct!), 50);
+  assert.equal(Math.round(equilibrioDesconto(20, 8, 40)!.aumentoVolumePct!), 200);
+  assert.equal(equilibrioDesconto(20, 8, 60)!.aumentoVolumePct, null); // zera a margem
+  assert.equal(equilibrioDesconto(0, 8, 10), null);
+  assert.equal(equilibrioBrinde(20, 8, 3), 25); // brinde de R$ 3 sobre margem de R$ 12
+  assert.equal(equilibrioBrinde(8, 8, 3), null);
+});
