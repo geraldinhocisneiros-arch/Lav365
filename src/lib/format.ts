@@ -45,3 +45,8 @@ export function intervaloDoMes(mes: string): { inicio: string; fim: string } {
   const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate();
   return { inicio: `${mes}-01`, fim: `${mes}-${String(ultimo).padStart(2, "0")}` };
 }
+
+/** Data (YYYY-MM-DD) de um instante qualquer, no fuso de Recife. */
+export function dataRecife(iso: string | Date): string {
+  return hojeISO(typeof iso === "string" ? new Date(iso) : iso);
+}

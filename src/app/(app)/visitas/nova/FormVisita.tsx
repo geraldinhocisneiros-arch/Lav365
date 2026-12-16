@@ -2,22 +2,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { criarClienteNavegador } from "@/lib/supabase/client";
+import { reduzirImagem } from "@/lib/imagem";
 
 type Unidade = { id: string; nome: string };
 type Maquina = { id: string; unidade_id: string; codigo: string; ciclos_atuais: number };
-
-/** Reduz a foto no aparelho (máx. 1600px, JPEG) para caber no limite e economizar dados móveis. */
-async function reduzir(arquivo: File): Promise<Blob> {
-  const bmp = await createImageBitmap(arquivo);
-  const escala = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bmp.width * escala);
-  canvas.height = Math.round(bmp.height * escala);
-  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  return await new Promise<Blob>((res, rej) =>
-    canvas.toBlob((b) => (b ? res(b) : rej(new Error("falha ao processar a foto"))), "image/jpeg", 0.8),
-  );
-}
 
 export function FormVisita({ unidades, maquinas, itens }: { unidades: Unidade[]; maquinas: Maquina[]; itens: string[] }) {
   const router = useRouter();
@@ -54,7 +42,7 @@ export function FormVisita({ unidades, maquinas, itens }: { unidades: Unidade[];
       const fotos: string[] = [];
       const arquivos = (form.getAll("fotos") as File[]).filter((f) => f.size > 0).slice(0, 8);
       for (let i = 0; i < arquivos.length; i++) {
-        const blob = await reduzir(arquivos[i]);
+        const blob = await reduzirImagem(arquivos[i]);
         const caminho = `${visitaId}/${i + 1}.jpg`;
         const { error } = await supabase.storage.from("visitas").upload(caminho, blob, { contentType: "image/jpeg" });
         if (error) throw new Error("Não foi possível enviar uma das fotos.");

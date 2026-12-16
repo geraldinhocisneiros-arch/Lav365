@@ -3,6 +3,7 @@ import { exigirPerfil } from "@/lib/auth";
 import { Aviso } from "@/components/Aviso";
 import { brl, dataHoraBR, diasEntre, hojeISO } from "@/lib/format";
 import { situacaoPlano } from "@/lib/manutencao";
+import { coletaAtrasada, entregaAtrasada } from "@/lib/delivery";
 
 const DIAS_SEM_VISITA = 3;
 
@@ -14,7 +15,7 @@ export default async function Painel({ searchParams }: { searchParams: Sp }) {
   const gestor = perfil.papel === "admin" || perfil.papel === "socio";
   const hoje = hojeISO();
 
-  const [unidades, maquinas, visitas, chamados, estoque, planos, vencidos] = await Promise.all([
+  const [unidades, maquinas, visitas, chamados, estoque, planos, vencidos, deliveryAberto] = await Promise.all([
     supabase.from("unidades").select("id,nome").eq("ativa", true).order("nome"),
     supabase.from("maquinas").select("id,status").eq("ativa", true),
     supabase.from("visitas").select("unidade_id,realizada_em").order("realizada_em", { ascending: false }).limit(300),
@@ -24,6 +25,7 @@ export default async function Painel({ searchParams }: { searchParams: Sp }) {
     gestor
       ? supabase.from("lancamentos").select("tipo,valor").is("pago_em", null).lt("vencimento", hoje)
       : Promise.resolve({ data: [] as { tipo: string; valor: number }[] }),
+    supabase.from("entregas").select("status,coleta_prevista,entrega_prevista").not("status", "in", "(entregue,cancelada)"),
   ]);
 
   const ultimaVisita = new Map<string, string>();
@@ -38,6 +40,8 @@ export default async function Painel({ searchParams }: { searchParams: Sp }) {
     .filter((x) => x.s.estado !== "em_dia");
   const parada = (maquinas.data ?? []).filter((m) => m.status !== "operando").length;
   const contasVencidas = (vencidos.data ?? []).filter((l) => l.tipo === "pagar");
+  const agora = new Date();
+  const deliveryAtrasado = (deliveryAberto.data ?? []).filter((e) => coletaAtrasada(e, agora) || entregaAtrasada(e, agora)).length;
   const totalVencido = contasVencidas.reduce((a, l) => a + Number(l.valor), 0);
 
   return (
@@ -51,6 +55,10 @@ export default async function Painel({ searchParams }: { searchParams: Sp }) {
         <div className={`kpi ${parada ? "perigo" : ""}`}><div className="rotulo">Máquinas fora de operação</div><div className="valor">{parada}</div></div>
         <div className={`kpi ${baixos.length ? "alerta" : ""}`}><div className="rotulo">Insumos no mínimo ou abaixo</div><div className="valor">{baixos.length}</div></div>
         <div className={`kpi ${manut.length ? "alerta" : ""}`}><div className="rotulo">Manutenções vencidas/próximas</div><div className="valor">{manut.length}</div></div>
+        <div className={`kpi ${deliveryAtrasado ? "perigo" : ""}`}>
+          <div className="rotulo"><Link href="/delivery">Delivery em andamento</Link></div>
+          <div className="valor">{(deliveryAberto.data ?? []).length}{deliveryAtrasado ? <small style={{ fontSize: ".8rem", color: "var(--erro)" }}> · {deliveryAtrasado} atrasada(s)</small> : null}</div>
+        </div>
         {gestor && (
           <div className={`kpi ${totalVencido ? "perigo" : ""}`}><div className="rotulo">Contas a pagar vencidas</div><div className="valor">{brl(totalVencido)}</div></div>
         )}

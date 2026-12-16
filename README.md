@@ -47,3 +47,13 @@ As migrações estão em `supabase/migrations/` (ordem numérica) e já foram ap
    `update public.perfis set papel='admin', ativo=true where email='seu@email';`
 3. Os demais usuários são liberados na tela **Usuários**.
 4. Desative "Allow new users to sign up" em Authentication → Sign In / Providers.
+
+## Fase 2
+- **Delivery** (`/delivery`): pedido → coletada → lavando → pronta → em entrega → entregue (ou cancelada). O status só avança
+  (regra no banco, função `mudar_status_entrega`), com histórico, fotos da coleta/entrega, pagamento e clientes reaproveitados pelo telefone.
+  Admin e operador escrevem; sócio só lê.
+- **Fidelização** (`/fidelizacao`, admin e sócio): estratégias sugeridas, campanhas com comparação de faturamento (base × campanha, ganho líquido)
+  e lista de contatos de WhatsApp. Cada unidade tem um QR que abre `/cadastro?u=<unidade>`, página **pública** com consentimento
+  (LGPD), campo-isca anti-robô e limite de 20 cadastros por minuto. "Tirar da lista" mantém o registro; "Excluir" apaga de vez.
+  Exportação CSV só dos contatos ativos.
+- **Ainda não feito (de propósito):** IA e painel de vendas. Dependem de um arquivo de exemplo exportado do totem.

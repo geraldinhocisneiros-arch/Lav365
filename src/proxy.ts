@@ -24,7 +24,9 @@ export async function proxy(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const emLogin = request.nextUrl.pathname.startsWith("/login");
-  if (!user && !emLogin) {
+  // páginas abertas ao público (sem login): entrada e cadastro de contatos por QR
+  const publica = emLogin || request.nextUrl.pathname.startsWith("/cadastro");
+  if (!user && !publica) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
   if (user && emLogin) {
