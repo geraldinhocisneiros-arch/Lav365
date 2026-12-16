@@ -18,6 +18,26 @@ npm run dev
 npm test                     # lógica de manutenção e financeiro
 ```
 
+## Publicar na Cloudflare (Workers)
+O projeto já tem `wrangler.jsonc` e `open-next.config.ts` (adaptador OpenNext).
+
+No painel da Cloudflare: *Workers & Pages → Create → Import a repository* (GitHub, repositório `Lav365`).
+
+| Campo | Valor |
+|---|---|
+| Build command | `npx opennextjs-cloudflare build` |
+| Deploy command | `npx opennextjs-cloudflare deploy` |
+| Root directory | `/` |
+
+A URL e a chave **publicável** do Supabase ficam em `.env.production` (são públicas por definição; quem protege
+os dados são as regras RLS do banco). Nenhuma chave secreta é necessária.
+
+Depois do primeiro deploy, no Supabase: *Authentication → URL Configuration* → coloque o endereço do site em
+**Site URL** e em **Redirect URLs**. Sem isso, convites e "esqueci a senha" apontam para `localhost`.
+
+Atenção: o suporte da Cloudflare ao `proxy.ts` do Next 16 é marcado como *experimental* pelo OpenNext.
+Se o login cair sozinho após cerca de 1 hora de uso, é esse ponto (renovação da sessão) que deve ser investigado.
+
 ## Banco
 As migrações estão em `supabase/migrations/` (ordem numérica) e já foram aplicadas no projeto "LAV 365".
 
