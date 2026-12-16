@@ -1,0 +1,35 @@
+import Link from "next/link";
+import { exigirPerfil } from "@/lib/auth";
+import { sair } from "./actions";
+
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  const { perfil } = await exigirPerfil();
+  const gestor = perfil.papel === "admin" || perfil.papel === "socio";
+  return (
+    <>
+      <header className="topo">
+        <div className="topo-in">
+          <span className="marca">LAV365<small>CONCEITO</small></span>
+          <div className="usuario">
+            <span className="nome">{perfil.nome || perfil.email} · {perfil.papel}</span>
+            <form action={sair}><button type="submit">Sair</button></form>
+          </div>
+        </div>
+        <nav className="nav">
+          <div className="nav-in">
+            <Link href="/">Painel</Link>
+            <Link href="/visitas">Visitas</Link>
+            <Link href="/chamados">Chamados</Link>
+            <Link href="/manutencao">Manutenção</Link>
+            <Link href="/insumos">Insumos</Link>
+            {gestor && <Link href="/financeiro">Financeiro</Link>}
+            <Link href="/unidades">Unidades</Link>
+            {gestor && <Link href="/simulador">Simulador</Link>}
+            {perfil.papel === "admin" && <Link href="/usuarios">Usuários</Link>}
+          </div>
+        </nav>
+      </header>
+      <main>{children}</main>
+    </>
+  );
+}

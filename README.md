@@ -1,0 +1,29 @@
+# LAV365
+
+Sistema de gestão das lavanderias autônomas LAV365 (Setúbal, Carneiros, Boa Viagem).
+
+**Fase 1:** unidades e máquinas · visitas com checklist, contador de ciclos e fotos · chamados ·
+manutenção preventiva (por dias e/ou ciclos) · insumos por unidade · financeiro (contas a pagar/receber,
+fluxo por unidade) · simulador de nova unidade · usuários e perfis (admin, operador, sócio).
+
+## Stack
+Next.js (App Router) + Supabase (Postgres, Auth, Storage). Segurança por RLS no banco: o que cada perfil
+pode ver/alterar é decidido pelo Postgres, não só pela tela.
+
+## Rodar localmente
+```bash
+npm install
+cp .env.example .env.local   # preencha URL e chave publicável do projeto Supabase
+npm run dev
+npm test                     # lógica de manutenção e financeiro
+```
+
+## Banco
+As migrações estão em `supabase/migrations/` (ordem numérica) e já foram aplicadas no projeto "LAV 365".
+
+## Primeiro acesso
+1. Supabase → Authentication → Users → *Add user* (e-mail + senha).
+2. O usuário nasce **inativo**. Promova o primeiro admin por SQL (uma vez):
+   `update public.perfis set papel='admin', ativo=true where email='seu@email';`
+3. Os demais usuários são liberados na tela **Usuários**.
+4. Desative "Allow new users to sign up" em Authentication → Sign In / Providers.

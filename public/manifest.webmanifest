@@ -1,0 +1,8 @@
+{
+  "name": "LAV365",
+  "short_name": "LAV365",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#0b63c9"
+}
