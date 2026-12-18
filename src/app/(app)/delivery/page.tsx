@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar, uma } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { brl, dataHoraBR, hojeISO } from "@/lib/format";
 import { ROTULO_STATUS, STATUS_FLUXO, coletaAtrasada, entregaAtrasada, finalizada, type StatusEntrega } from "@/lib/delivery";
@@ -12,27 +13,28 @@ type Linha = {
 
 export default async function Delivery({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string; todas?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
   const podeEscrever = perfil.papel !== "socio";
   const agora = new Date();
   const hoje = hojeISO(agora);
 
-  let q = supabase
-    .from("entregas")
-    .select("id,status,servico,coleta_prevista,entrega_prevista,valor,taxa_entrega,pago_em,delivery_clientes(nome,bairro)")
-    .order("coleta_prevista")
-    .limit(300);
-  if (!sp.todas) q = q.not("status", "in", "(entregue,cancelada)");
-  const { data } = await q;
-  const entregas = (data ?? []) as unknown as Linha[];
-
-  // para o resumo "a receber", olhar também as entregues ainda não pagas
-  const { data: aReceberData } = await supabase
-    .from("entregas")
-    .select("valor,taxa_entrega")
-    .neq("status", "cancelada")
-    .is("pago_em", null);
-  const aReceber = (aReceberData ?? []).reduce((a, e) => a + Number(e.valor) + Number(e.taxa_entrega), 0);
+  const [entregas, resumo] = await Promise.all([
+    consultar<Linha>(
+      `select e.id, e.status, e.servico, e.coleta_prevista, e.entrega_prevista, e.valor, e.taxa_entrega, e.pago_em,
+              jsonb_build_object('nome', c.nome, 'bairro', c.bairro) as delivery_clientes
+         from public.entregas e
+         join public.delivery_clientes c on c.id = e.cliente_id
+        where ($1::boolean or e.status not in ('entregue','cancelada'))
+        order by e.coleta_prevista
+        limit 300`,
+      [!!sp.todas],
+    ),
+    // para o resumo "a receber", olhar também as entregues ainda não pagas
+    uma<{ total: number }>(
+      "select coalesce(sum(valor + taxa_entrega), 0) as total from public.entregas where status <> 'cancelada' and pago_em is null",
+    ),
+  ]);
+  const aReceber = Number(resumo?.total ?? 0);
 
   const ativas = entregas.filter((e) => !finalizada(e.status));
   const coletasHoje = ativas.filter((e) => e.status === "agendada" && hojeISO(new Date(e.coleta_prevista)) === hoje).length;

@@ -7,8 +7,8 @@ const v = (n: number | null) => (n == null ? "" : String(n).replace(".", ","));
 
 export default async function Configuracoes({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
-  const { supabase } = await exigirPerfil(["admin"]);
-  const p = await carregarParametros(supabase);
+  await exigirPerfil(["admin"]);
+  const p = await carregarParametros();
   return (
     <>
       <h1>Configurações</h1>

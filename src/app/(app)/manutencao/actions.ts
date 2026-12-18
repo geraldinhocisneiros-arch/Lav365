@@ -2,15 +2,19 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar, uma } from "@/lib/db";
 import { voltar } from "@/lib/msg";
 import { hojeISO } from "@/lib/format";
 
 export async function concluirManutencao(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin", "operador"]);
+  await exigirPerfil(["admin", "operador"]);
   const id = z.uuid().safeParse(formData.get("id"));
   if (!id.success) voltar("/manutencao", "erro", "Plano inválido.");
-  const { error } = await supabase.rpc("concluir_manutencao", { p_plano: id.data });
-  if (error) voltar("/manutencao", "erro", "Não foi possível registrar a manutenção.");
+  try {
+    await consultar("select public.concluir_manutencao($1)", [id.data]);
+  } catch {
+    voltar("/manutencao", "erro", "Não foi possível registrar a manutenção.");
+  }
   revalidatePath("/manutencao");
   voltar("/manutencao", "ok", "Manutenção registrada.");
 }
@@ -22,7 +26,7 @@ const inteiroOpcional = z
   .pipe(z.number().int().positive().max(100000).nullable());
 
 export async function criarPlano(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin"]);
+  await exigirPerfil(["admin"]);
   const dados = z
     .object({
       maquina_id: z.uuid(),
@@ -39,22 +43,30 @@ export async function criarPlano(formData: FormData) {
   if (!dados.success) voltar("/manutencao", "erro", "Informe a máquina, a descrição e ao menos um intervalo válido.");
   if (dados.data.a_cada_dias === null && dados.data.a_cada_ciclos === null)
     voltar("/manutencao", "erro", "Informe o intervalo em dias, em ciclos, ou os dois.");
-  const { data: m } = await supabase.from("maquinas").select("ciclos_atuais").eq("id", dados.data.maquina_id).maybeSingle();
+  const m = await uma<{ ciclos_atuais: number }>("select ciclos_atuais from public.maquinas where id = $1", [dados.data.maquina_id]);
   if (!m) voltar("/manutencao", "erro", "Máquina não encontrada.");
-  const { error } = await supabase
-    .from("manutencao_planos")
-    .insert({ ...dados.data, ultima_em: hojeISO(), ultima_ciclos: m.ciclos_atuais });
-  if (error) voltar("/manutencao", "erro", "Não foi possível criar o plano.");
+  try {
+    await consultar(
+      `insert into public.manutencao_planos (maquina_id, descricao, a_cada_dias, a_cada_ciclos, ultima_em, ultima_ciclos)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [dados.data.maquina_id, dados.data.descricao, dados.data.a_cada_dias, dados.data.a_cada_ciclos, hojeISO(), m.ciclos_atuais],
+    );
+  } catch {
+    voltar("/manutencao", "erro", "Não foi possível criar o plano.");
+  }
   revalidatePath("/manutencao");
   voltar("/manutencao", "ok", "Plano criado. A contagem começa hoje.");
 }
 
 export async function excluirPlano(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin"]);
+  await exigirPerfil(["admin"]);
   const id = z.uuid().safeParse(formData.get("id"));
   if (!id.success) voltar("/manutencao", "erro", "Plano inválido.");
-  const { error } = await supabase.from("manutencao_planos").delete().eq("id", id.data);
-  if (error) voltar("/manutencao", "erro", "Não foi possível excluir.");
+  try {
+    await consultar("delete from public.manutencao_planos where id = $1", [id.data]);
+  } catch {
+    voltar("/manutencao", "erro", "Não foi possível excluir.");
+  }
   revalidatePath("/manutencao");
   voltar("/manutencao", "ok", "Plano excluído.");
 }

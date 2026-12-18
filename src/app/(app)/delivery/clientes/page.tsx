@@ -1,16 +1,17 @@
 import Link from "next/link";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { brl } from "@/lib/format";
 import { linkWhatsapp } from "@/lib/delivery";
 
 export default async function ClientesDelivery({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
   const podeEscrever = perfil.papel !== "socio";
-  const [{ data: clientes }, { data: entregas }] = await Promise.all([
-    supabase.from("delivery_clientes").select("id,nome,telefone,endereco,bairro").order("nome").limit(500),
-    supabase.from("entregas").select("cliente_id,valor,taxa_entrega,status").neq("status", "cancelada").limit(5000),
+  const [clientes, entregas] = await Promise.all([
+    consultar("select id, nome, telefone, endereco, bairro from public.delivery_clientes order by nome limit 500"),
+    consultar("select cliente_id, valor, taxa_entrega, status from public.entregas where status <> 'cancelada' limit 5000"),
   ]);
   const resumo = new Map<string, { pedidos: number; total: number }>();
   for (const e of entregas ?? []) {

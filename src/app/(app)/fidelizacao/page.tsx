@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar, uma } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { brl, dataBR, hojeISO } from "@/lib/format";
 import { ganhoLiquido, variacao } from "@/lib/campanhas";
@@ -12,16 +13,25 @@ const COR_STATUS: Record<string, string> = { ideia: "", testando: "aviso", adota
 
 export default async function Fidelizacao({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil(["admin", "socio"]);
+  const { perfil } = await exigirPerfil(["admin", "socio"]);
   const admin = perfil.papel === "admin";
 
-  const parametros = await carregarParametros(supabase);
-  const [{ data: estrategias }, { data: campanhas }, { data: unidades }, { count: contatos }] = await Promise.all([
-    supabase.from("estrategias").select("*").order("prioridade").order("titulo"),
-    supabase.from("campanhas").select("*, unidades(nome), estrategias(titulo)").order("inicio", { ascending: false }),
-    supabase.from("unidades").select("id,nome").eq("ativa", true).order("nome"),
-    supabase.from("contatos").select("id", { count: "exact", head: true }).is("descadastrado_em", null),
+  const [parametros, estrategias, campanhas, unidades, totalContatos] = await Promise.all([
+    carregarParametros(),
+    consultar("select * from public.estrategias order by prioridade, titulo"),
+    consultar(
+      `select c.*,
+              case when u.id is null then null else jsonb_build_object('nome', u.nome) end as unidades,
+              case when s.id is null then null else jsonb_build_object('titulo', s.titulo) end as estrategias
+         from public.campanhas c
+         left join public.unidades u on u.id = c.unidade_id
+         left join public.estrategias s on s.id = c.estrategia_id
+        order by c.inicio desc`,
+    ),
+    consultar("select id, nome from public.unidades where ativa order by nome"),
+    uma<{ n: number }>("select count(*) as n from public.contatos where descadastrado_em is null"),
   ]);
+  const contatos = totalContatos?.n ?? 0;
 
   return (
     <>

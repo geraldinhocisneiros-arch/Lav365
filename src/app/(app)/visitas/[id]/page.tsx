@@ -1,21 +1,33 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { exigirPerfil } from "@/lib/auth";
+import { uma } from "@/lib/db";
+import { urlFoto } from "@/lib/fotos";
 import { dataHoraBR } from "@/lib/format";
 
 export default async function Visita({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase } = await exigirPerfil();
-  const { data: v } = await supabase
-    .from("visitas")
-    .select("id,realizada_em,observacoes,fotos,unidades(nome),perfis(nome,email),visita_checklist(id,item,ok,observacao),visita_leituras(id,ciclos,maquinas(codigo))")
-    .eq("id", id)
-    .maybeSingle();
+  await exigirPerfil();
+  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const v = await uma(
+    `select v.id, v.realizada_em, v.observacoes, v.fotos,
+            jsonb_build_object('nome', u.nome) as unidades,
+            jsonb_build_object('nome', p.nome, 'email', p.email) as perfis,
+            coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'item', c.item, 'ok', c.ok, 'observacao', c.observacao))
+                        from public.visita_checklist c where c.visita_id = v.id), '[]'::jsonb) as visita_checklist,
+            coalesce((select jsonb_agg(jsonb_build_object('id', l.id, 'ciclos', l.ciclos, 'maquinas', jsonb_build_object('codigo', m.codigo)))
+                        from public.visita_leituras l join public.maquinas m on m.id = l.maquina_id
+                       where l.visita_id = v.id), '[]'::jsonb) as visita_leituras
+       from public.visitas v
+       join public.unidades u on u.id = v.unidade_id
+       join public.perfis p on p.id = v.usuario_id
+      where v.id = $1`,
+    [id],
+  );
   if (!v) notFound();
 
-  const fotos = v.fotos?.length
-    ? (await supabase.storage.from("visitas").createSignedUrls(v.fotos, 3600)).data ?? []
-    : [];
+  // as fotos ficam no R2 e são servidas pela rota /api/fotos, que exige login
+  const fotos: { path: string; signedUrl: string }[] = ((v.fotos ?? []) as string[]).map((f) => ({ path: f, signedUrl: urlFoto("visitas", f) }));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const x = v as any;
 

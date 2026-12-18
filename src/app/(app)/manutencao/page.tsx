@@ -1,4 +1,5 @@
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { dataBR, hojeISO } from "@/lib/format";
 import { situacaoPlano } from "@/lib/manutencao";
@@ -8,14 +9,25 @@ const ordem = { vencida: 0, proxima: 1, em_dia: 2 } as const;
 
 export default async function Manutencao({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
   const admin = perfil.papel === "admin";
   const podeConcluir = perfil.papel !== "socio";
   const hoje = hojeISO();
 
-  const [{ data: planos }, { data: maquinas }] = await Promise.all([
-    supabase.from("manutencao_planos").select("id,descricao,a_cada_dias,a_cada_ciclos,ultima_em,ultima_ciclos,maquinas(codigo,ciclos_atuais,ativa,unidades(nome))"),
-    supabase.from("maquinas").select("id,codigo,unidades(nome)").eq("ativa", true).order("codigo"),
+  const [planos, maquinas] = await Promise.all([
+    consultar(
+      `select p.id, p.descricao, p.a_cada_dias, p.a_cada_ciclos, p.ultima_em, p.ultima_ciclos,
+              jsonb_build_object('codigo', m.codigo, 'ciclos_atuais', m.ciclos_atuais, 'ativa', m.ativa,
+                                 'unidades', jsonb_build_object('nome', u.nome)) as maquinas
+         from public.manutencao_planos p
+         join public.maquinas m on m.id = p.maquina_id
+         join public.unidades u on u.id = m.unidade_id`,
+    ),
+    consultar(
+      `select m.id, m.codigo, jsonb_build_object('nome', u.nome) as unidades
+         from public.maquinas m join public.unidades u on u.id = m.unidade_id
+        where m.ativa order by m.codigo`,
+    ),
   ]);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -1,18 +1,19 @@
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { ITENS_CHECKLIST } from "@/lib/checklist";
 import { FormVisita } from "./FormVisita";
 
 export default async function NovaVisita() {
-  const { supabase } = await exigirPerfil(["admin", "operador"]);
-  const [{ data: unidades }, { data: maquinas }] = await Promise.all([
-    supabase.from("unidades").select("id,nome").eq("ativa", true).order("nome"),
-    supabase.from("maquinas").select("id,unidade_id,codigo,ciclos_atuais").eq("ativa", true).order("codigo"),
+  await exigirPerfil(["admin", "operador"]);
+  const [unidades, maquinas] = await Promise.all([
+    consultar("select id, nome from public.unidades where ativa order by nome"),
+    consultar("select id, unidade_id, codigo, ciclos_atuais from public.maquinas where ativa order by codigo"),
   ]);
   return (
     <>
       <h1>Registrar visita</h1>
       <p className="sub">Preencha no local. Leva cerca de um minuto.</p>
-      <FormVisita unidades={unidades ?? []} maquinas={maquinas ?? []} itens={[...ITENS_CHECKLIST]} />
+      <FormVisita unidades={unidades} maquinas={maquinas} itens={[...ITENS_CHECKLIST]} />
     </>
   );
 }

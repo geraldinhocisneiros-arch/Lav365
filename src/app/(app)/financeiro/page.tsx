@@ -1,4 +1,5 @@
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { brl, dataBR, hojeISO, intervaloDoMes, mesAtual } from "@/lib/format";
 import { resumir, type Lancamento } from "@/lib/financeiro";
@@ -8,15 +9,21 @@ const CATEGORIAS = ["Aluguel", "Energia", "Água", "Internet", "Insumos", "Manut
 
 export default async function Financeiro({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string; mes?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil(["admin", "socio"]);
+  const { perfil } = await exigirPerfil(["admin", "socio"]);
   const admin = perfil.papel === "admin";
   const mes = /^\d{4}-\d{2}$/.test(sp.mes ?? "") ? sp.mes! : mesAtual();
   const { inicio, fim } = intervaloDoMes(mes);
   const hoje = hojeISO();
 
-  const [{ data: lancamentos }, { data: unidades }] = await Promise.all([
-    supabase.from("lancamentos").select("id,unidade_id,tipo,categoria,descricao,valor,vencimento,pago_em,origem").gte("vencimento", inicio).lte("vencimento", fim).order("vencimento"),
-    supabase.from("unidades").select("id,nome").order("nome"),
+  const [lancamentos, unidades] = await Promise.all([
+    consultar(
+      `select id, unidade_id, tipo, categoria, descricao, valor, vencimento, pago_em, origem
+         from public.lancamentos
+        where vencimento >= $1 and vencimento <= $2
+        order by vencimento`,
+      [inicio, fim],
+    ),
+    consultar("select id, nome from public.unidades order by nome"),
   ]);
   const lista = (lancamentos ?? []) as (Lancamento & { id: string; categoria: string; descricao: string; origem: string })[];
   const total = resumir(lista, hoje);

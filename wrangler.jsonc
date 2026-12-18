@@ -5,5 +5,9 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Fotos das visitas e das entregas. Crie o bucket uma vez:  npx wrangler r2 bucket create lav365-fotos
+  "r2_buckets": [{ "binding": "FOTOS", "bucket_name": "lav365-fotos" }]
+  // DATABASE_URL (connection string do Neon) NÃO fica aqui: é um secret.
+  //   npx wrangler secret put DATABASE_URL        (ou Settings → Variables and Secrets → tipo Secret)
 }

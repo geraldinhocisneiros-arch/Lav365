@@ -1,8 +1,12 @@
+import { redirect } from "next/navigation";
 import { entrar } from "./actions";
 import { Aviso } from "@/components/Aviso";
+import { perfilSemExigirAtivo } from "@/lib/auth";
 
 export default async function Login({ searchParams }: { searchParams: Promise<{ erro?: string }> }) {
   const { erro } = await searchParams;
+  const { perfil } = await perfilSemExigirAtivo();
+  if (perfil?.ativo) redirect("/");
   return (
     <div className="login">
       <div className="card">

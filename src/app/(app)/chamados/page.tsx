@@ -1,25 +1,34 @@
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { brl, dataHoraBR } from "@/lib/format";
 import { abrirChamado, atualizarChamado } from "./actions";
 
 export default async function Chamados({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string; todos?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
   const admin = perfil.papel === "admin";
   const podeAbrir = perfil.papel !== "socio";
 
-  let consulta = supabase
-    .from("chamados")
-    .select("id,titulo,descricao,prioridade,status,custo,aberto_em,resolvido_em,unidades(nome),maquinas(codigo)")
-    .order("aberto_em", { ascending: false })
-    .limit(100);
-  if (!sp.todos) consulta = consulta.neq("status", "resolvido");
-
-  const [{ data: chamados }, { data: unidades }, { data: maquinas }] = await Promise.all([
-    consulta,
-    supabase.from("unidades").select("id,nome").eq("ativa", true).order("nome"),
-    supabase.from("maquinas").select("id,codigo,unidades(nome)").eq("ativa", true).order("codigo"),
+  const [chamados, unidades, maquinas] = await Promise.all([
+    consultar(
+      `select c.id, c.titulo, c.descricao, c.prioridade, c.status, c.custo, c.aberto_em, c.resolvido_em,
+              jsonb_build_object('nome', u.nome) as unidades,
+              case when m.id is null then null else jsonb_build_object('codigo', m.codigo) end as maquinas
+         from public.chamados c
+         join public.unidades u on u.id = c.unidade_id
+         left join public.maquinas m on m.id = c.maquina_id
+        where ($1::boolean or c.status <> 'resolvido')
+        order by c.aberto_em desc
+        limit 100`,
+      [!!sp.todos],
+    ),
+    consultar("select id, nome from public.unidades where ativa order by nome"),
+    consultar(
+      `select m.id, m.codigo, jsonb_build_object('nome', u.nome) as unidades
+         from public.maquinas m join public.unidades u on u.id = m.unidade_id
+        where m.ativa order by m.codigo`,
+    ),
   ]);
 
   return (
