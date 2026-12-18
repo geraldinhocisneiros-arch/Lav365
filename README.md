@@ -66,6 +66,15 @@ senha, copia as senhas (`encrypted_password`, bcrypt) de `auth.users` **se essa 
 `sessoes` e `tentativas_login`, desliga o RLS, e reescreve `registrar_visita`, `mudar_status_entrega` e `concluir_manutencao`
 para receber o usuário por parâmetro (já que não existe mais `auth.uid()`).
 
+### Ordem de deploy e como voltar atrás
+1. Criar o bucket R2 e o secret `DATABASE_URL` (veja acima).
+2. Criar no Neon uma branch de backup (ex.: `backup-pre-0010`) e só então aplicar `db/0010_login_proprio.sql`.
+3. Fazer o merge/deploy do código novo e conferir o login de um usuário existente.
+
+A migração `0010` **não tem volta automática** (ela solta o vínculo de `perfis` com `auth.users` e remove as policies).
+Se algo der errado, restaure os dados a partir da branch de backup do Neon e só depois reverta o deploy.
+Mantenha a branch de backup até o login estar validado em produção.
+
 ## Primeiro acesso
 Se as senhas vieram do Supabase, os logins antigos continuam valendo. Se não vieram (ou para criar/redefinir alguém):
 
