@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { criarClienteNavegador } from "@/lib/supabase/client";
 import { reduzirImagem } from "@/lib/imagem";
+import { registrarVisita } from "./actions";
 
 type Unidade = { id: string; nome: string };
 type Maquina = { id: string; unidade_id: string; codigo: string; ciclos_atuais: number };
@@ -37,26 +37,29 @@ export function FormVisita({ unidades, maquinas, itens }: { unidades: Unidade[];
 
     setEnviando(true);
     try {
-      const supabase = criarClienteNavegador();
       const visitaId = crypto.randomUUID();
       const fotos: string[] = [];
       const arquivos = (form.getAll("fotos") as File[]).filter((f) => f.size > 0).slice(0, 8);
       for (let i = 0; i < arquivos.length; i++) {
         const blob = await reduzirImagem(arquivos[i]);
-        const caminho = `${visitaId}/${i + 1}.jpg`;
-        const { error } = await supabase.storage.from("visitas").upload(caminho, blob, { contentType: "image/jpeg" });
-        if (error) throw new Error("Não foi possível enviar uma das fotos.");
-        fotos.push(caminho);
+        const envio = new FormData();
+        envio.set("tipo", "visitas");
+        envio.set("visita", visitaId);
+        envio.set("n", String(i + 1));
+        envio.set("arquivo", blob, `${i + 1}.jpg`);
+        const resp = await fetch("/api/fotos", { method: "POST", body: envio });
+        if (!resp.ok) throw new Error("Não foi possível enviar uma das fotos.");
+        fotos.push((await resp.json()).caminho);
       }
-      const { error } = await supabase.rpc("registrar_visita", {
-        p_visita_id: visitaId,
-        p_unidade: unidadeId,
-        p_observacoes: String(form.get("observacoes") ?? ""),
-        p_fotos: fotos,
-        p_checklist: checklist,
-        p_leituras: leituras.map((l) => ({ maquina_id: l.maquina_id, ciclos: Number(l.texto) })),
+      const resultado = await registrarVisita({
+        visitaId,
+        unidadeId,
+        observacoes: String(form.get("observacoes") ?? ""),
+        fotos,
+        checklist,
+        leituras: leituras.map((l) => ({ maquina_id: l.maquina_id, ciclos: Number(l.texto) })),
       });
-      if (error) throw new Error(error.message);
+      if (resultado.erro) throw new Error(resultado.erro);
       router.push("/visitas?ok=" + encodeURIComponent("Visita registrada."));
       router.refresh();
     } catch (err) {

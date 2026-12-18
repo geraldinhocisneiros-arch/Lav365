@@ -2,6 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { exigirPerfil } from "@/lib/auth";
+import { codigoErro, consultar, uma } from "@/lib/db";
 import { voltar } from "@/lib/msg";
 import { numero } from "@/lib/format";
 
@@ -22,7 +23,7 @@ const maquinaEsquema = z.object({
 });
 
 export async function salvarMaquina(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin"]);
+  await exigirPerfil(["admin"]);
   const capacidade = vazioNull(formData.get("capacidade_kg"));
   const dados = maquinaEsquema.safeParse({
     id: formData.get("id"),
@@ -35,37 +36,55 @@ export async function salvarMaquina(formData: FormData) {
     ciclos_atuais: numero(formData.get("ciclos_atuais")) ?? NaN,
   });
   if (!dados.success) voltar("/unidades", "erro", "Dados da máquina inválidos.");
-  const { id, ...resto } = dados.data;
-  const { error } = await supabase.from("maquinas").update(resto).eq("id", id);
-  if (error) voltar("/unidades", "erro", "Não foi possível salvar a máquina.");
+  const d = dados.data;
+  try {
+    await consultar(
+      `update public.maquinas
+          set tipo = $2, status = $3, marca = $4, modelo = $5, capacidade_kg = $6, instalada_em = $7, ciclos_atuais = $8
+        where id = $1`,
+      [d.id, d.tipo, d.status, d.marca, d.modelo, d.capacidade_kg, d.instalada_em, d.ciclos_atuais],
+    );
+  } catch {
+    voltar("/unidades", "erro", "Não foi possível salvar a máquina.");
+  }
   revalidatePath("/unidades");
   voltar("/unidades", "ok", "Máquina atualizada.");
 }
 
 export async function adicionarMaquina(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin"]);
+  await exigirPerfil(["admin"]);
   const dados = z
     .object({ unidade_id: z.uuid(), codigo: z.string().trim().min(2).max(20) })
     .safeParse({ unidade_id: formData.get("unidade_id"), codigo: formData.get("codigo") });
   if (!dados.success) voltar("/unidades", "erro", "Informe um código com pelo menos 2 caracteres.");
-  const { error } = await supabase.from("maquinas").insert(dados.data);
-  if (error) voltar("/unidades", "erro", error.code === "23505" ? "Já existe uma máquina com esse código nessa unidade." : "Não foi possível adicionar a máquina.");
+  try {
+    await consultar("insert into public.maquinas (unidade_id, codigo) values ($1, $2)", [dados.data.unidade_id, dados.data.codigo]);
+  } catch (e) {
+    voltar("/unidades", "erro", codigoErro(e) === "23505" ? "Já existe uma máquina com esse código nessa unidade." : "Não foi possível adicionar a máquina.");
+  }
   revalidatePath("/unidades");
   voltar("/unidades", "ok", "Máquina adicionada.");
 }
 
 export async function adicionarUnidade(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin"]);
+  await exigirPerfil(["admin"]);
   const dados = z
     .object({ nome: z.string().trim().min(2).max(60), endereco: z.string().trim().max(200).nullable() })
     .safeParse({ nome: formData.get("nome"), endereco: vazioNull(formData.get("endereco")) });
   if (!dados.success) voltar("/unidades", "erro", "Informe o nome da unidade.");
-  const { data, error } = await supabase.from("unidades").insert(dados.data).select("id").single();
-  if (error || !data) voltar("/unidades", "erro", error?.code === "23505" ? "Já existe uma unidade com esse nome." : "Não foi possível criar a unidade.");
-  // cria linhas de estoque (saldo 0) para os insumos ativos já cadastrados
-  const { data: insumos } = await supabase.from("insumos").select("id").eq("ativo", true);
-  if (insumos?.length) {
-    await supabase.from("insumo_estoque").insert(insumos.map((i) => ({ insumo_id: i.id, unidade_id: data.id })));
+  try {
+    // cria a unidade e, na mesma operação, as linhas de estoque (saldo 0) dos insumos ativos já cadastrados
+    await uma(
+      `with nova as (insert into public.unidades (nome, endereco) values ($1, $2) returning id),
+            estoque as (
+              insert into public.insumo_estoque (insumo_id, unidade_id)
+              select i.id, nova.id from public.insumos i cross join nova where i.ativo
+            )
+       select id from nova`,
+      [dados.data.nome, dados.data.endereco],
+    );
+  } catch (e) {
+    voltar("/unidades", "erro", codigoErro(e) === "23505" ? "Já existe uma unidade com esse nome." : "Não foi possível criar a unidade.");
   }
   revalidatePath("/unidades");
   voltar("/unidades", "ok", "Unidade criada.");

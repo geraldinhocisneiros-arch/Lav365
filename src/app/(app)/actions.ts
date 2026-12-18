@@ -1,9 +1,8 @@
 "use server";
 import { redirect } from "next/navigation";
-import { criarClienteServidor } from "@/lib/supabase/server";
+import { encerrarSessao } from "@/lib/auth";
 
 export async function sair() {
-  const supabase = await criarClienteServidor();
-  await supabase.auth.signOut();
+  await encerrarSessao();
   redirect("/login");
 }

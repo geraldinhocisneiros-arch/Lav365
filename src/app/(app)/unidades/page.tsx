@@ -1,15 +1,16 @@
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { dataHoraBR } from "@/lib/format";
 import { adicionarMaquina, adicionarUnidade, salvarMaquina } from "./actions";
 
 export default async function Unidades({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
   const admin = perfil.papel === "admin";
-  const [{ data: unidades }, { data: maquinas }] = await Promise.all([
-    supabase.from("unidades").select("id,nome,endereco").order("nome"),
-    supabase.from("maquinas").select("*").order("codigo"),
+  const [unidades, maquinas] = await Promise.all([
+    consultar("select id, nome, endereco from public.unidades order by nome"),
+    consultar("select * from public.maquinas order by codigo"),
   ]);
 
   return (

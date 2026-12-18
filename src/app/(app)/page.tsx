@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { brl, dataHoraBR, diasEntre, hojeISO } from "@/lib/format";
 import { situacaoPlano } from "@/lib/manutencao";
@@ -11,21 +12,44 @@ type Sp = Promise<{ ok?: string; erro?: string }>;
 
 export default async function Painel({ searchParams }: { searchParams: Sp }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
   const gestor = perfil.papel === "admin" || perfil.papel === "socio";
   const hoje = hojeISO();
 
   const [unidades, maquinas, visitas, chamados, estoque, planos, vencidos, deliveryAberto] = await Promise.all([
-    supabase.from("unidades").select("id,nome").eq("ativa", true).order("nome"),
-    supabase.from("maquinas").select("id,status").eq("ativa", true),
-    supabase.from("visitas").select("unidade_id,realizada_em").order("realizada_em", { ascending: false }).limit(300),
-    supabase.from("chamados").select("id,titulo,prioridade,status,aberto_em,unidades(nome),maquinas(codigo)").neq("status", "resolvido").order("aberto_em"),
-    supabase.from("insumo_estoque").select("saldo,minimo,insumos(nome,medida,ativo),unidades(nome)"),
-    supabase.from("manutencao_planos").select("id,descricao,a_cada_dias,a_cada_ciclos,ultima_em,ultima_ciclos,maquinas(codigo,ciclos_atuais,ativa,unidades(nome))"),
+    consultar("select id, nome from public.unidades where ativa order by nome").then((data) => ({ data })),
+    consultar("select id, status from public.maquinas where ativa").then((data) => ({ data })),
+    consultar("select unidade_id, realizada_em from public.visitas order by realizada_em desc limit 300").then((data) => ({ data })),
+    consultar(
+      `select c.id, c.titulo, c.prioridade, c.status, c.aberto_em,
+              jsonb_build_object('nome', u.nome) as unidades,
+              case when m.id is null then null else jsonb_build_object('codigo', m.codigo) end as maquinas
+         from public.chamados c
+         join public.unidades u on u.id = c.unidade_id
+         left join public.maquinas m on m.id = c.maquina_id
+        where c.status <> 'resolvido'
+        order by c.aberto_em`,
+    ).then((data) => ({ data })),
+    consultar(
+      `select e.saldo, e.minimo,
+              jsonb_build_object('nome', i.nome, 'medida', i.medida, 'ativo', i.ativo) as insumos,
+              jsonb_build_object('nome', u.nome) as unidades
+         from public.insumo_estoque e
+         join public.insumos i on i.id = e.insumo_id
+         join public.unidades u on u.id = e.unidade_id`,
+    ).then((data) => ({ data })),
+    consultar(
+      `select p.id, p.descricao, p.a_cada_dias, p.a_cada_ciclos, p.ultima_em, p.ultima_ciclos,
+              jsonb_build_object('codigo', m.codigo, 'ciclos_atuais', m.ciclos_atuais, 'ativa', m.ativa,
+                                 'unidades', jsonb_build_object('nome', u.nome)) as maquinas
+         from public.manutencao_planos p
+         join public.maquinas m on m.id = p.maquina_id
+         join public.unidades u on u.id = m.unidade_id`,
+    ).then((data) => ({ data })),
     gestor
-      ? supabase.from("lancamentos").select("tipo,valor").is("pago_em", null).lt("vencimento", hoje)
+      ? consultar("select tipo, valor from public.lancamentos where pago_em is null and vencimento < $1", [hoje]).then((data) => ({ data }))
       : Promise.resolve({ data: [] as { tipo: string; valor: number }[] }),
-    supabase.from("entregas").select("status,coleta_prevista,entrega_prevista").not("status", "in", "(entregue,cancelada)"),
+    consultar("select status, coleta_prevista, entrega_prevista from public.entregas where status not in ('entregue','cancelada')").then((data) => ({ data })),
   ]);
 
   const ultimaVisita = new Map<string, string>();

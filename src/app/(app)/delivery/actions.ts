@@ -2,6 +2,8 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar, mensagemErro, uma } from "@/lib/db";
+import { apagarFotos } from "@/lib/fotos";
 import { voltar } from "@/lib/msg";
 import { numero } from "@/lib/format";
 import { localParaISO, normalizarTelefone } from "@/lib/delivery";
@@ -31,7 +33,7 @@ function lerCliente(formData: FormData) {
 }
 
 export async function criarEntrega(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin", "operador"]);
+  const { perfil } = await exigirPerfil(["admin", "operador"]);
   const telefone = normalizarTelefone(formData.get("telefone"));
   if (!telefone) voltar("/delivery/novo", "erro", "Telefone inválido. Use DDD + número, ex.: (81) 99999-8888.");
 
@@ -57,28 +59,43 @@ export async function criarEntrega(formData: FormData) {
   if (p.entrega_prevista && Date.parse(p.entrega_prevista) < Date.parse(p.coleta_prevista))
     voltar("/delivery/novo", "erro", "A entrega não pode ser antes da coleta.");
 
-  // cliente: reaproveita pelo telefone, atualizando o endereço mais recente
-  const { data: c, error: e1 } = await supabase
-    .from("delivery_clientes")
-    .upsert({ telefone, ...cliente.data }, { onConflict: "telefone" })
-    .select("id")
-    .single();
-  if (e1 || !c) voltar("/delivery/novo", "erro", "Não foi possível salvar o cliente.");
-
-  const { data: ent, error: e2 } = await supabase
-    .from("entregas")
-    .insert({ cliente_id: c.id, ...p })
-    .select("id")
-    .single();
-  if (e2 || !ent) voltar("/delivery/novo", "erro", "Não foi possível criar a entrega.");
-
-  await supabase.from("entrega_eventos").insert({ entrega_id: ent.id, status: "agendada", observacao: "Pedido criado" });
+  // cliente (reaproveitado pelo telefone, com o endereço mais recente) + pedido + histórico: tudo ou nada
+  let ent: { id: string } | null = null;
+  try {
+    ent = await uma<{ id: string }>(
+      `with c as (
+         insert into public.delivery_clientes (nome, telefone, endereco, bairro, complemento, referencia)
+         values ($1, $2, $3, $4, $5, $6)
+         on conflict (telefone) do update
+           set nome = excluded.nome, endereco = excluded.endereco, bairro = excluded.bairro,
+               complemento = excluded.complemento, referencia = excluded.referencia
+         returning id
+       ),
+       e as (
+         insert into public.entregas (cliente_id, unidade_id, servico, coleta_prevista, entrega_prevista, observacoes, criado_por)
+         select c.id, $7::uuid, $8::text, $9::timestamptz, $10::timestamptz, $11::text, $12::uuid from c
+         returning id
+       ),
+       ev as (
+         insert into public.entrega_eventos (entrega_id, status, observacao, usuario_id)
+         select e.id, 'agendada', 'Pedido criado', $12::uuid from e
+       )
+       select id from e`,
+      [
+        cliente.data.nome, telefone, cliente.data.endereco, cliente.data.bairro, cliente.data.complemento, cliente.data.referencia,
+        p.unidade_id, p.servico, p.coleta_prevista, p.entrega_prevista, p.observacoes, perfil.id,
+      ],
+    );
+  } catch {
+    voltar("/delivery/novo", "erro", "Não foi possível criar a entrega.");
+  }
+  if (!ent) voltar("/delivery/novo", "erro", "Não foi possível criar a entrega.");
   revalidatePath("/delivery");
   voltar(`/delivery/${ent.id}`, "ok", "Entrega agendada.");
 }
 
 export async function mudarStatus(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin", "operador"]);
+  const { perfil } = await exigirPerfil(["admin", "operador"]);
   const dados = z
     .object({
       id: z.uuid(),
@@ -88,15 +105,18 @@ export async function mudarStatus(formData: FormData) {
     .safeParse({ id: formData.get("id"), status: formData.get("status"), obs: opcional(formData.get("obs")) });
   if (!dados.success) voltar("/delivery", "erro", "Dados inválidos.");
   const { id, status, obs } = dados.data;
-  const { error } = await supabase.rpc("mudar_status_entrega", { p_entrega: id, p_status: status, p_obs: obs });
-  if (error) voltar(`/delivery/${id}`, "erro", "Não foi possível mudar o status: " + error.message);
+  try {
+    await consultar("select public.mudar_status_entrega($1, $2, $3, $4)", [id, status, obs, perfil.id]);
+  } catch (e) {
+    voltar(`/delivery/${id}`, "erro", "Não foi possível mudar o status: " + mensagemErro(e));
+  }
   revalidatePath("/delivery");
   revalidatePath(`/delivery/${id}`);
   voltar(`/delivery/${id}`, "ok", "Status atualizado.");
 }
 
 export async function atualizarEntrega(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin", "operador"]);
+  await exigirPerfil(["admin", "operador"]);
   const id = z.uuid().safeParse(formData.get("id"));
   if (!id.success) voltar("/delivery", "erro", "Dados inválidos.");
   const dest = `/delivery/${id.data}`;
@@ -128,47 +148,67 @@ export async function atualizarEntrega(formData: FormData) {
       entrega_prevista: localParaISO(formData.get("entrega_prevista")),
     });
   if (!dados.success) voltar(dest, "erro", "Confira os valores informados.");
-  const { error } = await supabase.from("entregas").update(dados.data).eq("id", id.data);
-  if (error) voltar(dest, "erro", "Não foi possível salvar (a entrega não pode ser antes da coleta).");
+  const d = dados.data;
+  try {
+    await consultar(
+      `update public.entregas
+          set servico = $2, peso_kg = $3, pecas = $4, valor = $5, taxa_entrega = $6, forma_pagamento = $7,
+              pago_em = $8, observacoes = $9, entrega_prevista = $10
+        where id = $1`,
+      [id.data, d.servico, d.peso_kg, d.pecas, d.valor, d.taxa_entrega, d.forma_pagamento, d.pago_em, d.observacoes, d.entrega_prevista],
+    );
+  } catch {
+    voltar(dest, "erro", "Não foi possível salvar (a entrega não pode ser antes da coleta).");
+  }
   revalidatePath("/delivery");
   revalidatePath(dest);
   voltar(dest, "ok", "Dados salvos.");
 }
 
 export async function atualizarCliente(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin", "operador"]);
+  await exigirPerfil(["admin", "operador"]);
   const id = z.uuid().safeParse(formData.get("id"));
   const volta = String(formData.get("volta") ?? "/delivery/clientes");
   const destino = volta.startsWith("/delivery") ? volta : "/delivery/clientes";
   if (!id.success) voltar(destino, "erro", "Dados inválidos.");
   const cliente = z.object(campoCliente).safeParse(lerCliente(formData));
   if (!cliente.success) voltar(destino, "erro", "Confira nome e endereço.");
-  const { error } = await supabase.from("delivery_clientes").update(cliente.data).eq("id", id.data);
-  if (error) voltar(destino, "erro", "Não foi possível salvar o cliente.");
+  try {
+    await consultar(
+      "update public.delivery_clientes set nome = $2, endereco = $3, bairro = $4, complemento = $5, referencia = $6 where id = $1",
+      [id.data, cliente.data.nome, cliente.data.endereco, cliente.data.bairro, cliente.data.complemento, cliente.data.referencia],
+    );
+  } catch {
+    voltar(destino, "erro", "Não foi possível salvar o cliente.");
+  }
   revalidatePath("/delivery", "layout");
   voltar(destino, "ok", "Cliente atualizado.");
 }
 
 export async function excluirEntrega(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin"]);
+  await exigirPerfil(["admin"]);
   const id = z.uuid().safeParse(formData.get("id"));
   if (!id.success) voltar("/delivery", "erro", "Dados inválidos.");
-  const { data: fotos } = await supabase.from("entrega_fotos").select("caminho").eq("entrega_id", id.data);
-  if (fotos?.length) await supabase.storage.from("entregas").remove(fotos.map((f) => f.caminho));
-  const { error } = await supabase.from("entregas").delete().eq("id", id.data);
-  if (error) voltar(`/delivery/${id.data}`, "erro", "Não foi possível excluir.");
+  let fotos: { caminho: string }[] = [];
+  try {
+    fotos = await consultar<{ caminho: string }>("select caminho from public.entrega_fotos where entrega_id = $1", [id.data]);
+    await consultar("delete from public.entregas where id = $1", [id.data]); // fotos e histórico saem junto (cascade)
+  } catch {
+    voltar(`/delivery/${id.data}`, "erro", "Não foi possível excluir.");
+  }
+  // só depois de apagar no banco; se o bucket falhar, sobra um arquivo solto, mas nenhum registro quebrado
+  await apagarFotos("entregas", fotos.map((f) => f.caminho)).catch(() => {});
   revalidatePath("/delivery");
   voltar("/delivery", "ok", "Entrega excluída.");
 }
 
 export async function apagarFotoEntrega(formData: FormData) {
-  const { supabase } = await exigirPerfil(["admin"]);
+  await exigirPerfil(["admin"]);
   const dados = z.object({ id: z.uuid(), entrega: z.uuid() }).safeParse({ id: formData.get("id"), entrega: formData.get("entrega") });
   if (!dados.success) voltar("/delivery", "erro", "Dados inválidos.");
   const dest = `/delivery/${dados.data.entrega}`;
-  const { data: f } = await supabase.from("entrega_fotos").select("caminho").eq("id", dados.data.id).maybeSingle();
-  if (f) await supabase.storage.from("entregas").remove([f.caminho]);
-  await supabase.from("entrega_fotos").delete().eq("id", dados.data.id);
+  const f = await uma<{ caminho: string }>("delete from public.entrega_fotos where id = $1 returning caminho", [dados.data.id]);
+  if (f) await apagarFotos("entregas", [f.caminho]).catch(() => {});
   revalidatePath(dest);
   voltar(dest, "ok", "Foto removida.");
 }

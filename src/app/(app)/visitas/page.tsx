@@ -1,17 +1,24 @@
 import Link from "next/link";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { dataHoraBR } from "@/lib/format";
 
 export default async function Visitas({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
   const podeRegistrar = perfil.papel !== "socio";
-  const { data } = await supabase
-    .from("visitas")
-    .select("id,realizada_em,observacoes,fotos,unidades(nome),perfis(nome,email),visita_checklist(ok)")
-    .order("realizada_em", { ascending: false })
-    .limit(60);
+  const data = await consultar(
+    `select v.id, v.realizada_em, v.observacoes, v.fotos,
+            jsonb_build_object('nome', u.nome) as unidades,
+            jsonb_build_object('nome', p.nome, 'email', p.email) as perfis,
+            coalesce((select jsonb_agg(jsonb_build_object('ok', c.ok)) from public.visita_checklist c where c.visita_id = v.id), '[]'::jsonb) as visita_checklist
+       from public.visitas v
+       join public.unidades u on u.id = v.unidade_id
+       join public.perfis p on p.id = v.usuario_id
+      order by v.realizada_em desc
+      limit 60`,
+  );
 
   return (
     <>

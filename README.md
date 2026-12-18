@@ -7,15 +7,21 @@ manutenção preventiva (por dias e/ou ciclos) · insumos por unidade · finance
 fluxo por unidade) · simulador de nova unidade · usuários e perfis (admin, operador, sócio).
 
 ## Stack
-Next.js (App Router) + Supabase (Postgres, Auth, Storage). Segurança por RLS no banco: o que cada perfil
-pode ver/alterar é decidido pelo Postgres, não só pela tela.
+Next.js (App Router) na Cloudflare (OpenNext) + **Neon Postgres** pelo driver serverless (`@neondatabase/serverless`).
+Login próprio (e-mail + senha com bcrypt, sessão em cookie HttpOnly) e fotos no **R2** da Cloudflare.
+Não há mais Supabase em runtime.
+
+**Atenção ao modelo de segurança:** as permissões (admin / operador / sócio) são conferidas **no código**
+(`exigirPerfil` em `src/lib/auth.ts`), não por RLS. A migração `db/0010_login_proprio.sql` desliga o RLS e remove as
+policies. Por isso **não habilite a Data API / PostgREST do Neon** neste banco: sem RLS, ela deixaria tudo aberto.
+O app só fala com o banco pelo servidor, usando `DATABASE_URL`.
 
 ## Rodar localmente
 ```bash
 npm install
-cp .env.example .env.local   # preencha URL e chave publicável do projeto Supabase
+cp .env.example .env.local   # preencha DATABASE_URL (string de conexão do Neon)
 npm run dev
-npm test                     # lógica de manutenção e financeiro
+npm test                     # lógica de negócio + senha; testes de banco só com LOCAL_PG_URL (veja tests/banco.test.ts)
 ```
 
 ## Publicar na Cloudflare (Workers)
@@ -29,24 +35,63 @@ No painel da Cloudflare: *Workers & Pages → Create → Import a repository* (G
 | Deploy command | `npx opennextjs-cloudflare deploy` |
 | Root directory | `/` |
 
-A URL e a chave **publicável** do Supabase ficam em `.env.production` (são públicas por definição; quem protege
-os dados são as regras RLS do banco). Nenhuma chave secreta é necessária.
+Antes do primeiro deploy:
 
-Depois do primeiro deploy, no Supabase: *Authentication → URL Configuration* → coloque o endereço do site em
-**Site URL** e em **Redirect URLs**. Sem isso, convites e "esqueci a senha" apontam para `localhost`.
+1. **`DATABASE_URL` como secret** (a string de conexão do Neon nunca vai para o código nem para o git):
+   *Worker → Settings → Variables and Secrets → Add → tipo Secret*, ou
+   ```bash
+   npx wrangler secret put DATABASE_URL
+   ```
+2. **Bucket R2 das fotos** (binding `FOTOS` já declarado no `wrangler.jsonc`):
+   ```bash
+   npx wrangler r2 bucket create lav365-fotos
+   ```
+3. **Plano do Workers:** o login usa bcrypt (custo 10), cerca de 80–90 ms de CPU por verificação. O plano gratuito
+   (limite ~10 ms de CPU por requisição) não comporta; use o plano pago.
 
 Atenção: o suporte da Cloudflare ao `proxy.ts` do Next 16 é marcado como *experimental* pelo OpenNext.
-Se o login cair sozinho após cerca de 1 hora de uso, é esse ponto (renovação da sessão) que deve ser investigado.
+O `proxy.ts` só confere se existe o cookie de sessão; a validação de verdade (token no banco, usuário ativo, papel)
+é feita em cada página/ação por `exigirPerfil`.
 
 ## Banco
-As migrações estão em `supabase/migrations/` (ordem numérica) e já foram aplicadas no projeto "LAV 365".
+As migrações originais estão em `supabase/migrations/` (histórico; ordem numérica) e já estão refletidas no Neon.
+Falta aplicar **uma** migração nova, que troca o login do Supabase pelo login próprio:
+
+```bash
+npm run db:migrate -- db/0010_login_proprio.sql    # usa DATABASE_URL (do ambiente ou de .env.local)
+```
+
+Ela é idempotente e roda em transação única. O que faz: tira a ligação de `perfis` com `auth.users`, cria as colunas de
+senha, copia as senhas (`encrypted_password`, bcrypt) de `auth.users` **se essa tabela veio no dump**, cria
+`sessoes` e `tentativas_login`, desliga o RLS, e reescreve `registrar_visita`, `mudar_status_entrega` e `concluir_manutencao`
+para receber o usuário por parâmetro (já que não existe mais `auth.uid()`).
+
+### Ordem de deploy e como voltar atrás
+1. Criar o bucket R2 e o secret `DATABASE_URL` (veja acima).
+2. Criar no Neon uma branch de backup (ex.: `backup-pre-0010`) e só então aplicar `db/0010_login_proprio.sql`.
+3. Fazer o merge/deploy do código novo e conferir o login de um usuário existente.
+
+A migração `0010` **não tem volta automática** (ela solta o vínculo de `perfis` com `auth.users` e remove as policies).
+Se algo der errado, restaure os dados a partir da branch de backup do Neon e só depois reverta o deploy.
+Mantenha a branch de backup até o login estar validado em produção.
 
 ## Primeiro acesso
-1. Supabase → Authentication → Users → *Add user* (e-mail + senha).
-2. O usuário nasce **inativo**. Promova o primeiro admin por SQL (uma vez):
-   `update public.perfis set papel='admin', ativo=true where email='seu@email';`
-3. Os demais usuários são liberados na tela **Usuários**.
-4. Desative "Allow new users to sign up" em Authentication → Sign In / Providers.
+Se as senhas vieram do Supabase, os logins antigos continuam valendo. Se não vieram (ou para criar/redefinir alguém):
+
+```bash
+npm run db:usuario -- seu@email.com "Seu Nome" admin   # pergunta a senha sem mostrar (mín. 8 caracteres)
+```
+
+Depois, os demais usuários são criados e têm a senha redefinida na tela **Usuários**. Desativar um usuário derruba as
+sessões dele na hora.
+
+Regras do login: sessão de 14 dias; troca de senha exige a senha atual e encerra as sessões dos outros aparelhos;
+após 8 erros em 15 minutos o e-mail é bloqueado temporariamente (e 40 por IP).
+
+## Fotos antigas
+Fotos de visitas e entregas feitas no Supabase Storage precisam ser copiadas para o R2 mantendo o caminho gravado no banco,
+com o prefixo do tipo: `visitas/<caminho>` e `entregas/<caminho>` (chave do objeto = `tipo/caminho`). Fotos novas já vão direto
+para o R2 e são servidas por `/api/fotos/...`, só para quem está logado.
 
 ## Fase 2
 - **Delivery** (`/delivery`): pedido → coletada → lavando → pronta → em entrega → entregue (ou cancelada). O status só avança

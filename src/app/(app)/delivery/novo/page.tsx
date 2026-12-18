@@ -1,19 +1,19 @@
 import Link from "next/link";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar, uma } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { isoParaLocal } from "@/lib/delivery";
 import { criarEntrega } from "../actions";
 
 export default async function NovoPedido({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string; cliente?: string }> }) {
   const sp = await searchParams;
-  const { supabase } = await exigirPerfil(["admin", "operador"]);
-  const [{ data: unidades }, clienteSel] = await Promise.all([
-    supabase.from("unidades").select("id,nome").eq("ativa", true).order("nome"),
+  await exigirPerfil(["admin", "operador"]);
+  const [unidades, c] = await Promise.all([
+    consultar("select id, nome from public.unidades where ativa order by nome"),
     sp.cliente && /^[0-9a-f-]{36}$/.test(sp.cliente)
-      ? supabase.from("delivery_clientes").select("*").eq("id", sp.cliente).maybeSingle()
-      : Promise.resolve({ data: null }),
+      ? uma("select * from public.delivery_clientes where id = $1", [sp.cliente])
+      : Promise.resolve(null),
   ]);
-  const c = clienteSel.data;
   const amanha = isoParaLocal(new Date(Date.now() + 24 * 3600_000).toISOString()).slice(0, 11) + "09:00";
 
   return (
@@ -39,7 +39,7 @@ export default async function NovoPedido({ searchParams }: { searchParams: Promi
           <div className="linha" style={{ display: "flex", flexWrap: "wrap", gap: ".6rem" }}>
             <label>Serviço<input name="servico" defaultValue="lavar e secar" required minLength={3} /></label>
             <label>Unidade que vai lavar
-              <select name="unidade_id" defaultValue=""><option value="">(definir depois)</option>{(unidades ?? []).map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}</select>
+              <select name="unidade_id" defaultValue=""><option value="">(definir depois)</option>{unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}</select>
             </label>
             <label>Coleta prevista<input name="coleta_prevista" type="datetime-local" required defaultValue={amanha} /></label>
             <label>Entrega prevista<input name="entrega_prevista" type="datetime-local" /></label>

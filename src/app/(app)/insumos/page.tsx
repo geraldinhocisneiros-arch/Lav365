@@ -1,19 +1,31 @@
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { brl, dataHoraBR } from "@/lib/format";
 import { criarInsumo, definirMinimo, registrarMovimento } from "./actions";
 
 export default async function Insumos({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
   const admin = perfil.papel === "admin";
   const podeMovimentar = perfil.papel !== "socio";
 
-  const [{ data: insumos }, { data: unidades }, { data: estoque }, { data: movimentos }] = await Promise.all([
-    supabase.from("insumos").select("id,nome,medida").eq("ativo", true).order("nome"),
-    supabase.from("unidades").select("id,nome").eq("ativa", true).order("nome"),
-    supabase.from("insumo_estoque").select("insumo_id,unidade_id,saldo,minimo"),
-    supabase.from("insumo_movimentos").select("id,tipo,quantidade,custo_total,observacao,criado_em,insumos(nome,medida),unidades(nome),perfis(nome)").order("criado_em", { ascending: false }).limit(25),
+  const [insumos, unidades, estoque, movimentos] = await Promise.all([
+    consultar("select id, nome, medida from public.insumos where ativo order by nome"),
+    consultar("select id, nome from public.unidades where ativa order by nome"),
+    consultar("select insumo_id, unidade_id, saldo, minimo from public.insumo_estoque"),
+    consultar(
+      `select m.id, m.tipo, m.quantidade, m.custo_total, m.observacao, m.criado_em,
+              jsonb_build_object('nome', i.nome, 'medida', i.medida) as insumos,
+              jsonb_build_object('nome', u.nome) as unidades,
+              jsonb_build_object('nome', p.nome) as perfis
+         from public.insumo_movimentos m
+         join public.insumos i on i.id = m.insumo_id
+         join public.unidades u on u.id = m.unidade_id
+         join public.perfis p on p.id = m.usuario_id
+        order by m.criado_em desc
+        limit 25`,
+    ),
   ]);
 
   const saldo = (i: string, u: string) => (estoque ?? []).find((e) => e.insumo_id === i && e.unidade_id === u);

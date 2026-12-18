@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar, uma } from "@/lib/db";
+import { urlFoto } from "@/lib/fotos";
 import { Aviso } from "@/components/Aviso";
 import { brl, dataHoraBR } from "@/lib/format";
 import {
@@ -14,21 +16,37 @@ export default async function DetalheEntrega({ params, searchParams }: { params:
   const { id } = await params;
   const sp = await searchParams;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const { supabase, perfil } = await exigirPerfil();
+  const { perfil } = await exigirPerfil();
   const podeEscrever = perfil.papel !== "socio";
   const admin = perfil.papel === "admin";
 
-  const [{ data: e }, { data: eventos }, { data: fotos }] = await Promise.all([
-    supabase.from("entregas").select("*, unidades(nome), delivery_clientes(*)").eq("id", id).maybeSingle(),
-    supabase.from("entrega_eventos").select("id,status,observacao,criado_em,perfis(nome,email)").eq("entrega_id", id).order("criado_em"),
-    supabase.from("entrega_fotos").select("id,caminho,momento").eq("entrega_id", id).order("criado_em"),
+  const [e, eventos, fotos] = await Promise.all([
+    uma(
+      `select e.*,
+              case when u.id is null then null else jsonb_build_object('nome', u.nome) end as unidades,
+              to_jsonb(c) as delivery_clientes
+         from public.entregas e
+         join public.delivery_clientes c on c.id = e.cliente_id
+         left join public.unidades u on u.id = e.unidade_id
+        where e.id = $1`,
+      [id],
+    ),
+    consultar(
+      `select ev.id, ev.status, ev.observacao, ev.criado_em, jsonb_build_object('nome', p.nome, 'email', p.email) as perfis
+         from public.entrega_eventos ev
+         join public.perfis p on p.id = ev.usuario_id
+        where ev.entrega_id = $1
+        order by ev.criado_em`,
+      [id],
+    ),
+    consultar("select id, caminho, momento from public.entrega_fotos where entrega_id = $1 order by criado_em", [id]),
   ]);
   if (!e) notFound();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const x = e as any;
   const c = x.delivery_clientes;
-  const urls = fotos?.length ? (await supabase.storage.from("entregas").createSignedUrls(fotos.map((f) => f.caminho), 3600)).data ?? [] : [];
-  const urlDe = new Map(urls.map((u) => [u.path, u.signedUrl]));
+  // as fotos ficam no R2 e são servidas pela rota /api/fotos, que exige login
+  const urlDe = new Map(fotos.map((f) => [f.caminho, urlFoto("entregas", f.caminho)]));
   const proximo = proximoStatus(x.status);
   const aberta = !finalizada(x.status);
   const agora = new Date();

@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { criarClienteNavegador } from "@/lib/supabase/client";
 import { reduzirImagem } from "@/lib/imagem";
 
 export function FotosEntrega({ entregaId }: { entregaId: string }) {
@@ -19,17 +18,16 @@ export function FotosEntrega({ entregaId }: { entregaId: string }) {
     const momento = String(dados.get("momento") ?? "outro");
     setEnviando(true);
     try {
-      const supabase = criarClienteNavegador();
       for (const arq of arquivos) {
         const blob = await reduzirImagem(arq);
-        const caminho = `${entregaId}/${crypto.randomUUID()}.jpg`;
-        const { error: e1 } = await supabase.storage.from("entregas").upload(caminho, blob, { contentType: "image/jpeg" });
-        if (e1) throw new Error("Não foi possível enviar a foto.");
-        const { error: e2 } = await supabase.from("entrega_fotos").insert({ entrega_id: entregaId, caminho, momento });
-        if (e2) {
-          await supabase.storage.from("entregas").remove([caminho]);
-          throw new Error("Não foi possível registrar a foto.");
-        }
+        // a rota guarda o arquivo no R2 e registra a foto na entrega (e desfaz tudo se algo falhar)
+        const envio = new FormData();
+        envio.set("tipo", "entregas");
+        envio.set("entrega", entregaId);
+        envio.set("momento", momento);
+        envio.set("arquivo", blob, "foto.jpg");
+        const resp = await fetch("/api/fotos", { method: "POST", body: envio });
+        if (!resp.ok) throw new Error((await resp.json().catch(() => null))?.erro ?? "Não foi possível enviar a foto.");
       }
       form.reset();
       router.refresh();

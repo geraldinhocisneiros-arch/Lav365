@@ -2,6 +2,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import qrcode from "qrcode-generator";
 import { exigirPerfil } from "@/lib/auth";
+import { consultar } from "@/lib/db";
 import { Aviso } from "@/components/Aviso";
 import { dataBR } from "@/lib/format";
 import { linkWhatsapp } from "@/lib/delivery";
@@ -16,16 +17,23 @@ function qrSvg(url: string): string {
 
 export default async function Contatos({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
-  const { supabase, perfil } = await exigirPerfil(["admin", "socio"]);
+  const { perfil } = await exigirPerfil(["admin", "socio"]);
   const admin = perfil.papel === "admin";
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost";
   const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   const origem = `${proto}://${host}`;
 
-  const [{ data: unidades }, { data: contatos }] = await Promise.all([
-    supabase.from("unidades").select("id,nome").eq("ativa", true).order("nome"),
-    supabase.from("contatos").select("id,nome,whatsapp,origem,criado_em,descadastrado_em,unidades(nome)").order("criado_em", { ascending: false }).limit(500),
+  const [unidades, contatos] = await Promise.all([
+    consultar("select id, nome from public.unidades where ativa order by nome"),
+    consultar(
+      `select c.id, c.nome, c.whatsapp, c.origem, c.criado_em, c.descadastrado_em,
+              case when u.id is null then null else jsonb_build_object('nome', u.nome) end as unidades
+         from public.contatos c
+         left join public.unidades u on u.id = c.unidade_id
+        order by c.criado_em desc
+        limit 500`,
+    ),
   ]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const lista = (contatos ?? []) as any[];
